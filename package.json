@@ -5,11 +5,13 @@
   "main": "electron/main.js",
   "scripts": {
     "start": "electron .",
-    "server": "node app/server.js"
+    "server": "node app/server.js",
+    "dist": "electron-builder --win portable"
   },
   "keywords": [],
   "type": "commonjs",
   "devDependencies": {
-    "electron": "^45.6.1"
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
   }
 }

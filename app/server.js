@@ -8,18 +8,30 @@ const fs = require('fs');
 const path = require('path');
 const { exec } = require('child_process');
 
-// --hidden : start server without opening the app window (used by autostart)
-const HIDDEN = process.argv.includes('--hidden') || process.env.WPSTUDIO_HIDDEN === '1';
+// True when the file is run directly (`node app/server.js`); false when it is
+// required as a library (e.g. by the electron shell). Library mode never
+// spawns PowerShell daemons, never opens windows and never exits the process.
+const STANDALONE = require.main === module;
 
-const PORT = 4747;
-const SAVE_DIR = path.join(__dirname, '..', 'Saved Wallpapers');
+// Options of the most recent startServer() call (onShutdown / onSettingsChange).
+let serverOpts = {};
+// Current 'error' listener on the module-level server singleton, so repeat
+// startServer() calls don't stack handlers.
+let serverErrorHandler = null;
+
+// WPSTUDIO_PORT lets tests (and the future electron shell) pick a different
+// port; standalone runs keep the default 4747.
+const PORT = Number(process.env.WPSTUDIO_PORT) || 4747;
+// When running from the electron-builder portable exe, the app dir is a temp
+// extraction; keep all writable data next to the exe instead.
+const { PACKAGED, DATA_DIR, SAVE_DIR, SETTINGS_FILE, HISTORY_FILE } = require('./paths').resolvePaths({ env: process.env, dirname: __dirname });
 const PUBLIC_DIR = path.join(__dirname, 'public');
-fs.mkdirSync(SAVE_DIR, { recursive: true });
 
 /* ------------------------------------------------------------------ */
 /* PowerShell script that applies the wallpaper                        */
 /* ------------------------------------------------------------------ */
-const PS_SCRIPT = path.join(__dirname, 'set-wallpaper.ps1');
+const PS_SCRIPT = path.join(PACKAGED ? DATA_DIR : __dirname, 'set-wallpaper.ps1');
+const HOTKEY_SCRIPT = path.join(PACKAGED ? DATA_DIR : __dirname, 'hotkey-listener.ps1');
 const PS_CONTENT = `param([string]$ImagePath, [int]$Style = 10)
 Add-Type -TypeDefinition @"
 using System.Runtime.InteropServices;
@@ -40,15 +52,11 @@ if ($Style -eq 0) {
 [Wallpaper]::SystemParametersInfo(20, 0, $ImagePath, 3) | Out-Null
 Write-Output "OK"
 `;
-fs.writeFileSync(PS_SCRIPT, PS_CONTENT);
 
 /* ------------------------------------------------------------------ */
 /* Settings                                                            */
 /* ------------------------------------------------------------------ */
-const SETTINGS_FILE = path.join(__dirname, 'settings.json');
-const HOTKEY_SCRIPT = path.join(__dirname, 'hotkey-listener.ps1');
 const AUTOSTART_SCRIPT = path.join(__dirname, 'manage-autostart.ps1');
-
 const DEFAULT_SETTINGS = {
   wallpaperStyle: '10',                 // 10 Fill, 6 Fit, 2 Stretch, 0 Center/Tile, 22 Span
   autostart: true,
@@ -77,7 +85,6 @@ const DEFAULT_SETTINGS = {
   },
   safeSearch: true,
 };
-
 let settings = loadSettings();
 
 function loadSettings() {
@@ -143,6 +150,8 @@ function saveSettings(next) {
   settings = normalizeSettings(merged);
   fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2));
   applySettingsSideEffects();
+  // Library-mode hook (electron shell) - no-op when standalone passes no callback.
+  serverOpts.onSettingsChange?.(settings);
   return settings;
 }
 
@@ -236,7 +245,6 @@ function setWallpaperAsync(absPath) {
 /* ------------------------------------------------------------------ */
 /* Wallpaper history (for "revert to previous" hotkey)                 */
 /* ------------------------------------------------------------------ */
-const HISTORY_FILE = path.join(__dirname, 'history.json');
 
 function loadHistory() {
   try {
@@ -308,7 +316,6 @@ while ([HotkeyWin]::GetMessage([ref]$msg, [IntPtr]::Zero, 0, 0) -gt 0) {
   }
 }
 `;
-fs.writeFileSync(HOTKEY_SCRIPT, HOTKEY_LISTENER_PS);
 
 const AUTOSTART_MANAGER_PS = `param([bool]$Enable = $true)
 $lnkPath = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Wallpaper Studio (background server).lnk'
@@ -326,7 +333,6 @@ if ($Enable) {
   Write-Output 'REMOVED'
 }
 `;
-fs.writeFileSync(AUTOSTART_SCRIPT, AUTOSTART_MANAGER_PS);
 
 let hotkeyProc = null;
 
@@ -356,6 +362,12 @@ function restartHotkeyListener() {
 }
 
 function applyAutostart(enabled) {
+  // The packaged exe keeps working without a Startup shortcut; registering
+  // one would point into the portable exe's temp extraction dir.
+  if (PACKAGED) {
+    console.log('[autostart] skipped (packaged exe)');
+    return;
+  }
   const { spawn } = require('child_process');
   spawn('powershell', [
     '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', AUTOSTART_SCRIPT,
@@ -406,7 +418,9 @@ async function autoChangeTick() {
 }
 
 function applySettingsSideEffects() {
-  restartHotkeyListener();
+  // The hotkey daemon is a PowerShell process - standalone only. In library
+  // mode the electron shell implements its own hotkey handling.
+  if (STANDALONE) restartHotkeyListener();
   restartAutoTimer();
 }
 
@@ -1040,7 +1054,9 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/settings' && req.method === 'POST') {
       const prev = settings;
       const next = saveSettings(await readBody(req));
-      if (next.autostart !== prev.autostart) applyAutostart(next.autostart);
+      // Registering the Startup shortcut spawns PowerShell - standalone only;
+      // the electron shell manages its own autostart registration.
+      if (STANDALONE && next.autostart !== prev.autostart) applyAutostart(next.autostart);
       return sendJSON(res, 200, { ok: true, settings: next });
     }
 
@@ -1080,7 +1096,10 @@ const server = http.createServer(async (req, res) => {
       sendJSON(res, 200, { ok: true });
       setTimeout(() => {
         console.log('Shutdown requested from tray.');
-        process.exit(0);
+        // Standalone owns the process: exit. Library mode only notifies the
+        // host (electron) so it can close the server/window itself.
+        if (STANDALONE) process.exit(0);
+        else serverOpts.onShutdown?.();
       }, 300);
       return;
     }
@@ -1114,27 +1133,13 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-/* ------------------------------------------------------------------ */
-/* Start server and open the app window                                */
-/* ------------------------------------------------------------------ */
-server.on('error', (err) => {
-  if (err.code === 'EADDRINUSE') {
-    if (!HIDDEN) {
-      console.log('Server already running - opening window.');
-      openWindow();
-    }
-    process.exit(0);
-  }
-  throw err;
-});
-
-function openWindow() {
+function openWindow(port = PORT) {
   const edgePaths = [
     'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
     'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
   ];
   const edge = edgePaths.find((p) => fs.existsSync(p));
-  const url = `http://localhost:${PORT}`;
+  const url = `http://localhost:${port}`;
   const { spawn } = require('child_process');
   if (edge) {
     spawn(edge, [`--app=${url}`, '--window-size=1280,860'], { detached: true, stdio: 'ignore' }).unref();
@@ -1143,16 +1148,96 @@ function openWindow() {
   }
 }
 
-server.listen(PORT, () => {
-  console.log(`Wallpaper Studio running at http://localhost:${PORT}`);
-  console.log(`Wallpapers are saved to: ${SAVE_DIR}`);
-  if (!HIDDEN) openWindow();
-  applySettingsSideEffects();
-  if (settings.autostart) applyAutostart(true);
-  startTray();
-});
+async function startServer(opts = {}) {
+  try {
+    fs.mkdirSync(SAVE_DIR, { recursive: true });
+  } catch (err) {
+    if (opts.onFatal) {
+      opts.onFatal(err);
+      // Non-exiting onFatal: abort startup rather than continue with a
+      // broken SAVE_DIR.
+      return null;
+    }
+    if (STANDALONE) {
+      console.error(`[fatal] Cannot create data folder "${SAVE_DIR}" (${err.code || err.message}).`);
+      process.exit(1);
+    }
+    // Library mode: no onFatal - hand the error to the caller as a rejected
+    // promise instead of killing the host (electron) process.
+    throw err;
+  }
 
-process.on('exit', () => {
-  if (hotkeyProc) { try { hotkeyProc.kill(); } catch {} }
-  if (trayProc) { try { trayProc.kill(); } catch {} }
-});
+  fs.writeFileSync(PS_SCRIPT, PS_CONTENT);
+  if (STANDALONE) {
+      fs.writeFileSync(HOTKEY_SCRIPT, HOTKEY_LISTENER_PS);
+      fs.writeFileSync(AUTOSTART_SCRIPT, AUTOSTART_MANAGER_PS);
+  }
+
+  serverOpts = opts;
+  const port = opts.port || PORT;
+
+  return new Promise((resolve, reject) => {
+    // Replace the previous listener instead of stacking a new one on every
+    // startServer() call (module-level server singleton).
+    if (serverErrorHandler) server.removeListener('error', serverErrorHandler);
+    serverErrorHandler = onError;
+    server.on('error', onError);
+
+    const onListening = () => {
+      console.log(`Wallpaper Studio running at http://localhost:${port}`);
+      console.log(`Wallpapers are saved to: ${SAVE_DIR}`);
+      // Standalone only: library mode (electron) manages its own windows.
+      if (STANDALONE && !opts.HIDDEN) openWindow(port);
+      // Hotkey daemon / tray / slideshow are standalone-only side effects;
+      // the electron shell starts its own equivalents.
+      if (STANDALONE) applySettingsSideEffects();
+      if (STANDALONE && settings.autostart) applyAutostart(true);
+      if (STANDALONE) startTray();
+      resolve({ server, port });
+    };
+
+    // Register the 'listening' handler ourselves (not via listen(port, cb))
+    // so a failed listen can be cleaned up: node keeps a listen-cb as a
+    // pending once('listening') even after EADDRINUSE, and it would fire on
+    // the NEXT successful startServer() with a stale port/opts closure.
+    server.once('listening', onListening);
+    server.listen(port);
+
+    function onError(err) {
+      // A failed listen never emits 'listening' - drop the pending handler.
+      server.removeListener('listening', onListening);
+      if (STANDALONE) {
+        if (err.code === 'EADDRINUSE') {
+          if (!opts.HIDDEN) {
+            console.log('Server already running - opening window.');
+            openWindow(port);
+          }
+          process.exit(0);
+        }
+        if (opts.onFatal) opts.onFatal(err);
+        else throw err;
+      } else {
+        // Library mode: hand the error to the caller. No window, no exit,
+        // no onFatal - the host decides what to do.
+        reject(err);
+      }
+    }
+  });
+}
+
+module.exports = { startServer };
+
+if (require.main === module) {
+    const HIDDEN = process.argv.includes('--hidden') || process.env.WPSTUDIO_HIDDEN === '1';
+    
+    startServer({
+        HIDDEN,
+        onShutdown: () => process.exit(0),
+        onFatal: (err) => { console.error(err); process.exit(1); }
+    });
+
+    process.on('exit', () => {
+      if (hotkeyProc) { try { hotkeyProc.kill(); } catch {} }
+      if (trayProc) { try { trayProc.kill(); } catch {} }
+    });
+}

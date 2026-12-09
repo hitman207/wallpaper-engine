@@ -1,0 +1,18 @@
+appId: com.wallpaperstudio.app
+productName: Wallpaper Studio
+electronLanguages:
+  - en-US
+compression: maximum
+asar: false
+files:
+  - electron/**
+  - app/**
+  - '!app/settings.json'
+  - '!app/history.json'
+  - '!app/tray.log'
+  - '!app/test/**'
+win:
+  target: portable
+  icon: app/icon.ico
+portable:
+  artifactName: ${productName}.${ext}
