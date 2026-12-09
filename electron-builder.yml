@@ -1,0 +1,11 @@
+appId: com.wallpaperstudio.app
+productName: Wallpaper Studio
+asar: false
+files:
+  - electron/main.js
+  - app/**
+win:
+  target: portable
+  icon: app/icon.ico
+portable:
+  artifactName: ${productName}.${ext}
