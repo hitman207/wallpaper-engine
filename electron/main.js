@@ -16,6 +16,8 @@ const { startServer } = require('../app/server');
 const { toAccelerator } = require('./accelerators');
 const { createTray } = require('./tray-menu');
 
+// NOTE: app/server.js (standalone) honors a dev-only WPSTUDIO_PORT override;
+// this Electron shell does not - server + shell must agree on 4747.
 const APP_URL = 'http://localhost:4747';
 const SERVER_DIR = path.join(__dirname, '..');
 const ICON = path.join(SERVER_DIR, 'app', 'icon.ico');
@@ -84,7 +86,7 @@ function openWindow() {
     win.focus();
     return;
   }
-  createWindow().catch(() => {});
+  createWindow().catch((e) => console.error('[main] window recreate failed:', e));
 }
 
 /* ---------------- hotkeys (OWN mode only) ---------------- */
@@ -98,8 +100,13 @@ function registerHotkey(hotkey, urlPath) {
   if (!ok) console.log(`[hotkey] ${accel} is taken by another app - not registered`);
 }
 
-async function reregisterHotkeys() {
-  if (!ownMode) return;
+// Serialize re-registration: two rapid settings saves would otherwise run
+// concurrent unregisterAll → fetch → register chains, and a bad interleaving
+// could leave a stale accelerator registered. regChain queues each pass.
+// doReregister must never await regChain itself (would deadlock the chain).
+let regChain = Promise.resolve();
+
+async function doReregister() {
   globalShortcut.unregisterAll();
   try {
     const res = await fetch(`${APP_URL}/api/settings`);
@@ -108,6 +115,12 @@ async function reregisterHotkeys() {
     registerHotkey(settings.hotkey, '/api/hotkey/random');
     registerHotkey(settings.hotkeyPrev, '/api/hotkey/previous');
   } catch { /* server gone / bad JSON - nothing to register */ }
+}
+
+// Fire-and-forget (call sites unchanged); errors swallowed per pass.
+function reregisterHotkeys() {
+  if (!ownMode) return;
+  regChain = regChain.then(doReregister).catch(() => {});
 }
 
 /* ---------------- startup modes ---------------- */
@@ -120,14 +133,22 @@ async function startAttach() {
 }
 
 // OWN mode: we started the server in-process. Tray + hotkeys + close-to-tray.
+// If tray/hotkey setup throws, fall back to ATTACH-like window behavior
+// (close = quit) instead of leaving a headless, un-quit-able process.
 async function startOwn() {
   console.log('[electron] OWN mode: in-process server - creating tray + hotkeys.');
-  tray = createTray({
-    iconPath: path.join(SERVER_DIR, 'app', 'public', 'logo.png'),
-    openWindow,
-  });
-  console.log('[electron] tray created.');
-  await reregisterHotkeys();
+  try {
+    tray = createTray({
+      iconPath: path.join(SERVER_DIR, 'app', 'public', 'logo.png'),
+      openWindow,
+    });
+    console.log('[electron] tray created.');
+    reregisterHotkeys();
+  } catch (err) {
+    console.error('[electron] tray/hotkey setup failed - falling back to window-only mode:', err);
+    ownMode = false; // close = quit again; no hidden-to-tray trap
+    tray = null;
+  }
   await createWindow();
 }
 
