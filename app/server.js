@@ -11,18 +11,13 @@ const { exec } = require('child_process');
 // --hidden : start server without opening the app window (used by autostart)
 const HIDDEN = process.argv.includes('--hidden') || process.env.WPSTUDIO_HIDDEN === '1';
 
-const PORT = 4747;
+// WPSTUDIO_PORT lets tests (and the future electron shell) pick a different
+// port; standalone runs keep the default 4747.
+const PORT = Number(process.env.WPSTUDIO_PORT) || 4747;
 // When running from the electron-builder portable exe, the app dir is a temp
 // extraction; keep all writable data next to the exe instead.
 const { PACKAGED, DATA_DIR, SAVE_DIR, SETTINGS_FILE, HISTORY_FILE } = require('./paths').resolvePaths({ env: process.env, dirname: __dirname });
 const PUBLIC_DIR = path.join(__dirname, 'public');
-try {
-  fs.mkdirSync(SAVE_DIR, { recursive: true });
-} catch (err) {
-  console.error(`[fatal] Cannot create data folder "${SAVE_DIR}" (${err.code || err.message}).`);
-  console.error('[fatal] Move the exe to a writable location (e.g. your Desktop) and run it again.');
-  process.exit(1);
-}
 
 /* ------------------------------------------------------------------ */
 /* PowerShell script that applies the wallpaper                        */
@@ -49,13 +44,11 @@ if ($Style -eq 0) {
 [Wallpaper]::SystemParametersInfo(20, 0, $ImagePath, 3) | Out-Null
 Write-Output "OK"
 `;
-fs.writeFileSync(PS_SCRIPT, PS_CONTENT);
 
 /* ------------------------------------------------------------------ */
 /* Settings                                                            */
 /* ------------------------------------------------------------------ */
 const AUTOSTART_SCRIPT = path.join(__dirname, 'manage-autostart.ps1');
-
 const DEFAULT_SETTINGS = {
   wallpaperStyle: '10',                 // 10 Fill, 6 Fit, 2 Stretch, 0 Center/Tile, 22 Span
   autostart: true,
@@ -84,7 +77,6 @@ const DEFAULT_SETTINGS = {
   },
   safeSearch: true,
 };
-
 let settings = loadSettings();
 
 function loadSettings() {
@@ -314,7 +306,6 @@ while ([HotkeyWin]::GetMessage([ref]$msg, [IntPtr]::Zero, 0, 0) -gt 0) {
   }
 }
 `;
-fs.writeFileSync(HOTKEY_SCRIPT, HOTKEY_LISTENER_PS);
 
 const AUTOSTART_MANAGER_PS = `param([bool]$Enable = $true)
 $lnkPath = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Wallpaper Studio (background server).lnk'
@@ -332,7 +323,6 @@ if ($Enable) {
   Write-Output 'REMOVED'
 }
 `;
-fs.writeFileSync(AUTOSTART_SCRIPT, AUTOSTART_MANAGER_PS);
 
 let hotkeyProc = null;
 
@@ -1126,27 +1116,13 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-/* ------------------------------------------------------------------ */
-/* Start server and open the app window                                */
-/* ------------------------------------------------------------------ */
-server.on('error', (err) => {
-  if (err.code === 'EADDRINUSE') {
-    if (!HIDDEN) {
-      console.log('Server already running - opening window.');
-      openWindow();
-    }
-    process.exit(0);
-  }
-  throw err;
-});
-
-function openWindow() {
+function openWindow(port = PORT) {
   const edgePaths = [
     'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
     'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
   ];
   const edge = edgePaths.find((p) => fs.existsSync(p));
-  const url = `http://localhost:${PORT}`;
+  const url = `http://localhost:${port}`;
   const { spawn } = require('child_process');
   if (edge) {
     spawn(edge, [`--app=${url}`, '--window-size=1280,860'], { detached: true, stdio: 'ignore' }).unref();
@@ -1155,16 +1131,67 @@ function openWindow() {
   }
 }
 
-server.listen(PORT, () => {
-  console.log(`Wallpaper Studio running at http://localhost:${PORT}`);
-  console.log(`Wallpapers are saved to: ${SAVE_DIR}`);
-  if (!HIDDEN) openWindow();
-  applySettingsSideEffects();
-  if (settings.autostart) applyAutostart(true);
-  startTray();
-});
+async function startServer(opts = {}) {
+  try {
+    fs.mkdirSync(SAVE_DIR, { recursive: true });
+  } catch (err) {
+    if (opts.onFatal) opts.onFatal(err);
+    else {
+      console.error(`[fatal] Cannot create data folder "${SAVE_DIR}" (${err.code || err.message}).`);
+      process.exit(1);
+    }
+  }
 
-process.on('exit', () => {
-  if (hotkeyProc) { try { hotkeyProc.kill(); } catch {} }
-  if (trayProc) { try { trayProc.kill(); } catch {} }
-});
+  fs.writeFileSync(PS_SCRIPT, PS_CONTENT);
+  if (require.main === module) {
+      fs.writeFileSync(HOTKEY_SCRIPT, HOTKEY_LISTENER_PS);
+      fs.writeFileSync(AUTOSTART_SCRIPT, AUTOSTART_MANAGER_PS);
+  }
+
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      if (!opts.HIDDEN) {
+        console.log('Server already running - opening window.');
+        openWindow();
+      }
+      if (require.main === module) process.exit(0);
+      else if (opts.onFatal) opts.onFatal(err);
+      else throw err;
+    } else {
+        if (opts.onFatal) opts.onFatal(err);
+        else throw err;
+    }
+  });
+
+  return new Promise((resolve) => {
+      const port = opts.port || PORT;
+      server.listen(port, () => {
+        console.log(`Wallpaper Studio running at http://localhost:${port}`);
+        console.log(`Wallpapers are saved to: ${SAVE_DIR}`);
+        if (!opts.HIDDEN) openWindow(port);
+        // Hotkey daemon / tray / slideshow are standalone-only side effects;
+        // the electron shell starts its own equivalents.
+        if (require.main === module) applySettingsSideEffects();
+        if (settings.autostart && require.main === module) applyAutostart(true);
+        if (require.main === module) startTray();
+        resolve({ server, port });
+      });
+  });
+}
+
+module.exports = { startServer };
+
+if (require.main === module) {
+    const HIDDEN = process.argv.includes('--hidden') || process.env.WPSTUDIO_HIDDEN === '1';
+    
+    startServer({
+        HIDDEN,
+        onShutdown: () => process.exit(0),
+        onFatal: (err) => { console.error(err); process.exit(1); }
+    });
+
+    process.on('exit', () => {
+      if (hotkeyProc) { try { hotkeyProc.kill(); } catch {} }
+      if (trayProc) { try { trayProc.kill(); } catch {} }
+    });
+}
