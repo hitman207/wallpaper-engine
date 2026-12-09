@@ -1,0 +1,15 @@
+{
+  "name": "wallpaper-engine",
+  "version": "1.0.0",
+  "description": "A lightweight desktop app to **browse, save, and set wallpapers** on Windows. No dependencies to install — it runs on Node.js (already on your PC).",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "server": "node app/server.js"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "devDependencies": {
+    "electron": "^45.6.1"
+  }
+}

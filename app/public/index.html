@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wallpaper Studio</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="icon" type="image/png" href="/logo.png" />
+</head>
+<body data-theme="zen-light" data-density="cozy">
+  <div class="app">
+
+    <!-- ============ LEFT PANEL ============ -->
+    <aside class="side side-left" id="leftPanel">
+      <div class="brand">
+        <img src="/logo.png" alt="" />
+        <div class="brand-text">
+          <b>Wallpaper</b>
+          <span>Studio</span>
+        </div>
+      </div>
+
+      <nav class="views">
+        <button class="view active" data-view="discover"><i>✦</i> Discover</button>
+        <button class="view" data-view="saved"><i>❖</i> Saved <span id="savedCount" class="badge">0</span></button>
+      </nav>
+
+      <div class="panel-search">
+        <input id="search" type="text" placeholder="Search wallpapers…" autocomplete="off" />
+      </div>
+
+      <div class="panel-block disc-only">
+        <div class="block-title">Quick search</div>
+        <div class="quick" id="quickChips"></div>
+      </div>
+
+      <div class="panel-block disc-only">
+        <div class="block-title">Categories</div>
+        <div class="chip-group" id="categories">
+          <button class="chip active" data-cat="100">General</button>
+          <button class="chip active" data-cat="010">Anime</button>
+          <button class="chip active" data-cat="001">People</button>
+        </div>
+      </div>
+
+      <div class="panel-block disc-only">
+        <div class="block-title">Colors</div>
+        <div class="swatches" id="colorSwatches"></div>
+        <button class="link-btn" id="clearColors">Clear colors</button>
+      </div>
+
+      <div class="panel-block disc-only">
+        <div class="block-title">Sources</div>
+        <div class="source-list" id="sourceList"></div>
+      </div>
+
+      <div class="panel-block filters-grid disc-only">
+        <label class="field">
+          <span>Sort</span>
+          <select id="sorting">
+            <option value="relevance">Relevance</option>
+            <option value="date_added">Latest</option>
+            <option value="views">Most viewed</option>
+            <option value="toprange">Top this month</option>
+            <option value="random">Random</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Aspect ratio</span>
+          <select id="ratio">
+            <option value="any">Any</option>
+            <option value="16:9">16:9</option>
+            <option value="4:3">4:3</option>
+            <option value="21:9">21:9</option>
+            <option value="3:2">3:2</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Min resolution</span>
+          <select id="atleast">
+            <option value="any">Any</option>
+            <option value="1920x1080">1920×1080</option>
+            <option value="2560x1440">2560×1440</option>
+            <option value="3840x2160">4K (2160p)</option>
+          </select>
+        </label>
+        <label class="field check">
+          <input type="checkbox" id="safeSearch" checked />
+          <span>Safe search</span>
+        </label>
+        <label class="field check">
+          <input type="checkbox" id="sketchy" />
+          <span>Include sketchy</span>
+        </label>
+      </div>
+
+      <div class="panel-foot">
+        <input type="file" id="importInput" accept=".jpg,.jpeg,.png,.webp,.bmp,.gif,image/*" multiple hidden />
+        <button id="importBtn" class="btn wide">＋ Add from device</button>
+      </div>
+    </aside>
+
+    <!-- ============ MAIN ============ -->
+    <main class="main">
+      <div class="main-head">
+        <button class="icon-btn" id="toggleLeft" title="Show / hide panel">☰</button>
+        <div class="head-title">
+          <h1 id="viewTitle">Discover</h1>
+          <p id="resultCount" class="muted">Loading…</p>
+        </div>
+        <div class="head-actions">
+          <button class="icon-btn" id="actRandom" title="Random wallpaper (R)">⚄</button>
+          <button class="icon-btn" id="actPrev" title="Revert to previous">↩</button>
+          <button class="icon-btn" id="settingsBtn" title="Settings">⚙</button>
+          <button class="icon-btn" id="toggleRight" title="Show / hide panel">▤</button>
+        </div>
+      </div>
+
+      <main id="grid" class="grid"></main>
+
+      <div id="sentinel" class="sentinel"></div>
+      <div id="status" class="status hidden">Loading…</div>
+      <div id="empty" class="empty hidden">
+        <div class="empty-icon">✦</div>
+        <p id="emptyText">Nothing here yet</p>
+      </div>
+    </main>
+
+    <!-- ============ RIGHT PANEL ============ -->
+    <aside class="side side-right" id="rightPanel">
+      <div class="panel-block now-playing">
+        <div class="block-title">Now on your desktop</div>
+        <div class="current">
+          <img id="currentImg" alt="" />
+          <div class="current-meta">
+            <b id="currentName">—</b>
+            <span id="currentMeta" class="muted">no wallpaper set yet</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-block">
+        <div class="block-title">Quick actions</div>
+        <div class="qactions">
+          <button class="qbtn" id="qaRandom">⚄ Random</button>
+          <button class="qbtn" id="qaPrev">↩ Previous</button>
+          <button class="qbtn" id="qaFolder">📂 Open folder</button>
+        </div>
+      </div>
+
+      <div class="panel-block grow">
+        <div class="block-title">Recent wallpapers</div>
+        <div class="histo" id="historyList"></div>
+      </div>
+
+      <div class="panel-block">
+        <div class="block-title">Collection</div>
+        <div class="stats" id="stats">
+          <div><b id="statCount">0</b><span>wallpapers</span></div>
+          <div><b id="statSize">0 B</b><span>storage</span></div>
+          <div><b id="statUpdated">—</b><span>updated</span></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ============ PREVIEW MODAL ============ -->
+  <div id="modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-body">
+      <button class="modal-close" id="modalClose">✕</button>
+      <div class="modal-img-wrap">
+        <img id="modalImg" alt="Preview" />
+        <div id="modalLoader" class="modal-loader">Loading full resolution…</div>
+      </div>
+      <div class="modal-info">
+        <div class="modal-meta">
+          <span id="modalRes"></span>
+          <span id="modalSize" class="muted"></span>
+          <span id="modalColors" class="colors"></span>
+        </div>
+        <div class="modal-actions">
+          <button id="btnSave" class="btn">💾 Save</button>
+          <button id="btnSet" class="btn primary">🖥 Set as wallpaper</button>
+          <button id="btnEdit" class="btn hidden">✏ Edit</button>
+          <button id="btnDelete" class="btn danger hidden">🗑 Delete</button>
+          <button id="btnOpenWeb" class="btn ghost">🔗 Source</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ TOAST ============ -->
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- ============ SETTINGS MODAL ============ -->
+  <div id="settingsModal" class="modal hidden">
+    <div class="modal-backdrop" data-close-settings></div>
+    <div class="modal-body settings-body">
+      <button class="modal-close" id="settingsClose">✕</button>
+      <h2 class="settings-title">⚙ Settings</h2>
+
+      <section class="settings-section">
+        <h3>Appearance</h3>
+        <label class="settings-sub">Theme</label>
+        <div class="theme-row" id="themeSwatches">
+          <button class="theme" data-theme="zen-light"><i style="background:#f6f4ee 0,#7d9b76"></i> Zen Light</button>
+          <button class="theme" data-theme="zen-dark"><i style="background:#14171c 0,#7fb0a3"></i> Zen Dark</button>
+          <button class="theme" data-theme="forest"><i style="background:#0f1410 0,#5fae83"></i> Forest</button>
+          <button class="theme" data-theme="ocean"><i style="background:#0a1220 0,#3fa7d6"></i> Ocean</button>
+          <button class="theme" data-theme="sand"><i style="background:#f3ede2 0,#c08552"></i> Sand</button>
+        </div>
+        <div class="settings-row">
+          <label class="settings-sub">Accent
+            <input type="color" id="setAccent" value="#5b8cff" title="Custom accent color" />
+          </label>
+          <label class="settings-sub">Density
+            <select id="setDensity">
+              <option value="cozy">Cozy</option>
+              <option value="compact">Compact</option>
+              <option value="spacious">Spacious</option>
+            </select>
+          </label>
+        </div>
+        <div class="settings-row">
+          <label class="settings-check"><input type="checkbox" id="setShowLeft" /> Left panel</label>
+          <label class="settings-check"><input type="checkbox" id="setShowRight" /> Right panel</label>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <h3>Image Sources</h3>
+        <p class="settings-sub">Enable/disable sources. Unsplash & Pexels need API keys for full results (optional).</p>
+        <div class="source-settings" id="sourceSettings"></div>
+      </section>
+
+      <section class="settings-section">
+        <h3>Wallpaper style</h3>
+        <select id="setStyle">
+          <option value="10">Fill (recommended)</option>
+          <option value="6">Fit</option>
+          <option value="2">Stretch</option>
+          <option value="0">Center / Tile</option>
+          <option value="22">Span (all monitors)</option>
+        </select>
+      </section>
+
+      <section class="settings-section">
+        <h3>Global hotkey — apply random wallpaper</h3>
+        <label class="settings-check"><input type="checkbox" id="setHotkeyEnabled" /> Enabled (works anywhere in Windows)</label>
+        <div class="settings-row">
+          <label><input type="checkbox" id="setHkCtrl" /> Ctrl</label>
+          <label><input type="checkbox" id="setHkAlt" /> Alt</label>
+          <label><input type="checkbox" id="setHkShift" /> Shift</label>
+          <span class="plus">+</span>
+          <select id="setHkKey"></select>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <h3>Global hotkey — revert to previous wallpaper</h3>
+        <label class="settings-check"><input type="checkbox" id="setHk2Enabled" /> Enabled (works anywhere in Windows)</label>
+        <div class="settings-row">
+          <label><input type="checkbox" id="setHk2Ctrl" /> Ctrl</label>
+          <label><input type="checkbox" id="setHk2Alt" /> Alt</label>
+          <label><input type="checkbox" id="setHk2Shift" /> Shift</label>
+          <span class="plus">+</span>
+          <select id="setHk2Key"></select>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <h3>Auto-change wallpaper</h3>
+        <label class="settings-check"><input type="checkbox" id="setAutoEnabled" /> Change wallpaper automatically</label>
+        <div class="settings-row">
+          <label>Every
+            <select id="setAutoInterval">
+              <option value="5">5 minutes</option>
+              <option value="15">15 minutes</option>
+              <option value="30">30 minutes</option>
+              <option value="60">1 hour</option>
+              <option value="120">2 hours</option>
+              <option value="1440">1 day</option>
+            </select>
+          </label>
+          <label>From
+            <select id="setAutoSource">
+              <option value="saved">My saved wallpapers</option>
+              <option value="online">Online (random)</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <h3>General</h3>
+        <label class="settings-check"><input type="checkbox" id="setAutostart" /> Run in background when Windows starts</label>
+      </section>
+
+      <section class="settings-section">
+        <h3>In-app keybinds</h3>
+        <ul class="keybinds">
+          <li><kbd>R</kbd> apply a random wallpaper from your collection</li>
+          <li><kbd>/</kbd> focus the search box</li>
+          <li><kbd>S</kbd> save the wallpaper in the preview</li>
+          <li><kbd>Enter</kbd> set the wallpaper in the preview</li>
+          <li><kbd>Esc</kbd> close the preview / settings</li>
+        </ul>
+      </section>
+
+      <div class="settings-actions">
+        <button id="settingsSave" class="btn primary">💾 Save settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ IMAGE EDITOR MODAL ============ -->
+  <div id="editorModal" class="modal hidden">
+    <div class="modal-backdrop" data-close-editor></div>
+    <div class="modal-body editor-body">
+      <button class="modal-close" id="edClose">✕</button>
+      <div class="editor-topbar">
+        <span id="edTitle" class="editor-title">Editor</span>
+        <button id="edUndo" class="mini-btn" title="Undo">↩ Undo</button>
+        <button id="edRedo" class="mini-btn" title="Redo">↪ Redo</button>
+        <span class="editor-spacer"></span>
+        <button id="edCancel" class="btn ghost">Cancel</button>
+        <button id="edSaveNew" class="btn">💾 Save as new</button>
+        <button id="edOverwrite" class="btn primary">Overwrite</button>
+      </div>
+      <div class="editor-workspace">
+        <div class="editor-tools" id="edTools"></div>
+        <div class="editor-canvas-wrap" id="edCanvasWrap">
+          <div id="edInner">
+            <canvas id="edCanvas"></canvas>
+            <canvas id="edOverlay"></canvas>
+          </div>
+        </div>
+        <div class="editor-options" id="edOptions"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

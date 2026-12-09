@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.superpowers/
+Saved Wallpapers/
+app/settings.json
+app/history.json
+*.log
