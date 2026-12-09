@@ -1,8 +1,11 @@
 appId: com.wallpaperstudio.app
 productName: Wallpaper Studio
+electronLanguages:
+  - en-US
+compression: maximum
 asar: false
 files:
-  - electron/main.js
+  - electron/**
   - app/**
   - '!app/settings.json'
   - '!app/history.json'
