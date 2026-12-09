@@ -8,8 +8,16 @@ const fs = require('fs');
 const path = require('path');
 const { exec } = require('child_process');
 
-// --hidden : start server without opening the app window (used by autostart)
-const HIDDEN = process.argv.includes('--hidden') || process.env.WPSTUDIO_HIDDEN === '1';
+// True when the file is run directly (`node app/server.js`); false when it is
+// required as a library (e.g. by the electron shell). Library mode never
+// spawns PowerShell daemons, never opens windows and never exits the process.
+const STANDALONE = require.main === module;
+
+// Options of the most recent startServer() call (onShutdown / onSettingsChange).
+let serverOpts = {};
+// Current 'error' listener on the module-level server singleton, so repeat
+// startServer() calls don't stack handlers.
+let serverErrorHandler = null;
 
 // WPSTUDIO_PORT lets tests (and the future electron shell) pick a different
 // port; standalone runs keep the default 4747.
@@ -142,6 +150,8 @@ function saveSettings(next) {
   settings = normalizeSettings(merged);
   fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2));
   applySettingsSideEffects();
+  // Library-mode hook (electron shell) - no-op when standalone passes no callback.
+  serverOpts.onSettingsChange?.(settings);
   return settings;
 }
 
@@ -408,7 +418,9 @@ async function autoChangeTick() {
 }
 
 function applySettingsSideEffects() {
-  restartHotkeyListener();
+  // The hotkey daemon is a PowerShell process - standalone only. In library
+  // mode the electron shell implements its own hotkey handling.
+  if (STANDALONE) restartHotkeyListener();
   restartAutoTimer();
 }
 
@@ -1042,7 +1054,9 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/settings' && req.method === 'POST') {
       const prev = settings;
       const next = saveSettings(await readBody(req));
-      if (next.autostart !== prev.autostart) applyAutostart(next.autostart);
+      // Registering the Startup shortcut spawns PowerShell - standalone only;
+      // the electron shell manages its own autostart registration.
+      if (STANDALONE && next.autostart !== prev.autostart) applyAutostart(next.autostart);
       return sendJSON(res, 200, { ok: true, settings: next });
     }
 
@@ -1082,7 +1096,10 @@ const server = http.createServer(async (req, res) => {
       sendJSON(res, 200, { ok: true });
       setTimeout(() => {
         console.log('Shutdown requested from tray.');
-        process.exit(0);
+        // Standalone owns the process: exit. Library mode only notifies the
+        // host (electron) so it can close the server/window itself.
+        if (STANDALONE) process.exit(0);
+        else serverOpts.onShutdown?.();
       }, 300);
       return;
     }
@@ -1135,47 +1152,71 @@ async function startServer(opts = {}) {
   try {
     fs.mkdirSync(SAVE_DIR, { recursive: true });
   } catch (err) {
-    if (opts.onFatal) opts.onFatal(err);
-    else {
+    if (opts.onFatal) {
+      opts.onFatal(err);
+      // Non-exiting onFatal: abort startup rather than continue with a
+      // broken SAVE_DIR.
+      return null;
+    } else {
       console.error(`[fatal] Cannot create data folder "${SAVE_DIR}" (${err.code || err.message}).`);
       process.exit(1);
     }
   }
 
   fs.writeFileSync(PS_SCRIPT, PS_CONTENT);
-  if (require.main === module) {
+  if (STANDALONE) {
       fs.writeFileSync(HOTKEY_SCRIPT, HOTKEY_LISTENER_PS);
       fs.writeFileSync(AUTOSTART_SCRIPT, AUTOSTART_MANAGER_PS);
   }
 
-  server.on('error', (err) => {
-    if (err.code === 'EADDRINUSE') {
-      if (!opts.HIDDEN) {
-        console.log('Server already running - opening window.');
-        openWindow();
-      }
-      if (require.main === module) process.exit(0);
-      else if (opts.onFatal) opts.onFatal(err);
-      else throw err;
-    } else {
+  serverOpts = opts;
+  const port = opts.port || PORT;
+
+  return new Promise((resolve, reject) => {
+    // Replace the previous listener instead of stacking a new one on every
+    // startServer() call (module-level server singleton).
+    if (serverErrorHandler) server.removeListener('error', serverErrorHandler);
+    serverErrorHandler = onError;
+    server.on('error', onError);
+
+    const onListening = () => {
+      console.log(`Wallpaper Studio running at http://localhost:${port}`);
+      console.log(`Wallpapers are saved to: ${SAVE_DIR}`);
+      if (!opts.HIDDEN) openWindow(port);
+      // Hotkey daemon / tray / slideshow are standalone-only side effects;
+      // the electron shell starts its own equivalents.
+      if (STANDALONE) applySettingsSideEffects();
+      if (STANDALONE && settings.autostart) applyAutostart(true);
+      if (STANDALONE) startTray();
+      resolve({ server, port });
+    };
+
+    // Register the 'listening' handler ourselves (not via listen(port, cb))
+    // so a failed listen can be cleaned up: node keeps a listen-cb as a
+    // pending once('listening') even after EADDRINUSE, and it would fire on
+    // the NEXT successful startServer() with a stale port/opts closure.
+    server.once('listening', onListening);
+    server.listen(port);
+
+    function onError(err) {
+      // A failed listen never emits 'listening' - drop the pending handler.
+      server.removeListener('listening', onListening);
+      if (STANDALONE) {
+        if (err.code === 'EADDRINUSE') {
+          if (!opts.HIDDEN) {
+            console.log('Server already running - opening window.');
+            openWindow(port);
+          }
+          process.exit(0);
+        }
         if (opts.onFatal) opts.onFatal(err);
         else throw err;
+      } else {
+        // Library mode: hand the error to the caller. No window, no exit,
+        // no onFatal - the host decides what to do.
+        reject(err);
+      }
     }
-  });
-
-  return new Promise((resolve) => {
-      const port = opts.port || PORT;
-      server.listen(port, () => {
-        console.log(`Wallpaper Studio running at http://localhost:${port}`);
-        console.log(`Wallpapers are saved to: ${SAVE_DIR}`);
-        if (!opts.HIDDEN) openWindow(port);
-        // Hotkey daemon / tray / slideshow are standalone-only side effects;
-        // the electron shell starts its own equivalents.
-        if (require.main === module) applySettingsSideEffects();
-        if (settings.autostart && require.main === module) applyAutostart(true);
-        if (require.main === module) startTray();
-        resolve({ server, port });
-      });
   });
 }
 
