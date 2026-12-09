@@ -27,9 +27,18 @@ async function ensureServer() {
   for (let i = 0; i < 40; i++) {
     if (await serverUp()) return true;
     if (i === 0) {
-      // start the background server hidden (same launcher the autostart uses)
-      spawn('wscript.exe', [path.join(SERVER_DIR, 'app', 'start-hidden.vbs')],
-        { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      if (app.isPackaged) {
+        // Packaged exe: start the bundled server with Electron's own Node
+        // (no system Node required). app/ ships unpacked next to the asar.
+        spawn(process.execPath, [path.join(__dirname, '..', 'app', 'server.js')], {
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+          detached: true, stdio: 'ignore', windowsHide: true,
+        }).unref();
+      } else {
+        // dev: start the background server hidden (same launcher the autostart uses)
+        spawn('wscript.exe', [path.join(SERVER_DIR, 'app', 'start-hidden.vbs')],
+          { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      }
     }
     await new Promise((r) => setTimeout(r, 500));
   }

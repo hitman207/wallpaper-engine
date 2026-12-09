@@ -12,7 +12,11 @@ const { exec } = require('child_process');
 const HIDDEN = process.argv.includes('--hidden') || process.env.WPSTUDIO_HIDDEN === '1';
 
 const PORT = 4747;
-const SAVE_DIR = path.join(__dirname, '..', 'Saved Wallpapers');
+// When running from the electron-builder portable exe, the app dir is a temp
+// extraction; keep all writable data next to the exe instead.
+const PACKAGED = !!process.env.PORTABLE_EXECUTABLE_DIR;
+const DATA_DIR = PACKAGED ? process.env.PORTABLE_EXECUTABLE_DIR : path.join(__dirname, '..');
+const SAVE_DIR = path.join(DATA_DIR, 'Saved Wallpapers');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 fs.mkdirSync(SAVE_DIR, { recursive: true });
 
@@ -45,7 +49,7 @@ fs.writeFileSync(PS_SCRIPT, PS_CONTENT);
 /* ------------------------------------------------------------------ */
 /* Settings                                                            */
 /* ------------------------------------------------------------------ */
-const SETTINGS_FILE = path.join(__dirname, 'settings.json');
+const SETTINGS_FILE = PACKAGED ? path.join(DATA_DIR, 'settings.json') : path.join(__dirname, 'settings.json');
 const HOTKEY_SCRIPT = path.join(__dirname, 'hotkey-listener.ps1');
 const AUTOSTART_SCRIPT = path.join(__dirname, 'manage-autostart.ps1');
 
@@ -236,7 +240,7 @@ function setWallpaperAsync(absPath) {
 /* ------------------------------------------------------------------ */
 /* Wallpaper history (for "revert to previous" hotkey)                 */
 /* ------------------------------------------------------------------ */
-const HISTORY_FILE = path.join(__dirname, 'history.json');
+const HISTORY_FILE = PACKAGED ? path.join(DATA_DIR, 'history.json') : path.join(__dirname, 'history.json');
 
 function loadHistory() {
   try {
@@ -356,6 +360,12 @@ function restartHotkeyListener() {
 }
 
 function applyAutostart(enabled) {
+  // The packaged exe keeps working without a Startup shortcut; registering
+  // one would point into the portable exe's temp extraction dir.
+  if (PACKAGED) {
+    console.log('[autostart] skipped (packaged exe)');
+    return;
+  }
   const { spawn } = require('child_process');
   spawn('powershell', [
     '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', AUTOSTART_SCRIPT,
