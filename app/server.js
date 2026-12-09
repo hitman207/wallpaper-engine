@@ -14,16 +14,21 @@ const HIDDEN = process.argv.includes('--hidden') || process.env.WPSTUDIO_HIDDEN 
 const PORT = 4747;
 // When running from the electron-builder portable exe, the app dir is a temp
 // extraction; keep all writable data next to the exe instead.
-const PACKAGED = !!process.env.PORTABLE_EXECUTABLE_DIR;
-const DATA_DIR = PACKAGED ? process.env.PORTABLE_EXECUTABLE_DIR : path.join(__dirname, '..');
-const SAVE_DIR = path.join(DATA_DIR, 'Saved Wallpapers');
+const { PACKAGED, DATA_DIR, SAVE_DIR, SETTINGS_FILE, HISTORY_FILE } = require('./paths').resolvePaths({ env: process.env, dirname: __dirname });
 const PUBLIC_DIR = path.join(__dirname, 'public');
-fs.mkdirSync(SAVE_DIR, { recursive: true });
+try {
+  fs.mkdirSync(SAVE_DIR, { recursive: true });
+} catch (err) {
+  console.error(`[fatal] Cannot create data folder "${SAVE_DIR}" (${err.code || err.message}).`);
+  console.error('[fatal] Move the exe to a writable location (e.g. your Desktop) and run it again.');
+  process.exit(1);
+}
 
 /* ------------------------------------------------------------------ */
 /* PowerShell script that applies the wallpaper                        */
 /* ------------------------------------------------------------------ */
-const PS_SCRIPT = path.join(__dirname, 'set-wallpaper.ps1');
+const PS_SCRIPT = path.join(PACKAGED ? DATA_DIR : __dirname, 'set-wallpaper.ps1');
+const HOTKEY_SCRIPT = path.join(PACKAGED ? DATA_DIR : __dirname, 'hotkey-listener.ps1');
 const PS_CONTENT = `param([string]$ImagePath, [int]$Style = 10)
 Add-Type -TypeDefinition @"
 using System.Runtime.InteropServices;
@@ -49,8 +54,6 @@ fs.writeFileSync(PS_SCRIPT, PS_CONTENT);
 /* ------------------------------------------------------------------ */
 /* Settings                                                            */
 /* ------------------------------------------------------------------ */
-const SETTINGS_FILE = PACKAGED ? path.join(DATA_DIR, 'settings.json') : path.join(__dirname, 'settings.json');
-const HOTKEY_SCRIPT = path.join(__dirname, 'hotkey-listener.ps1');
 const AUTOSTART_SCRIPT = path.join(__dirname, 'manage-autostart.ps1');
 
 const DEFAULT_SETTINGS = {
@@ -240,7 +243,6 @@ function setWallpaperAsync(absPath) {
 /* ------------------------------------------------------------------ */
 /* Wallpaper history (for "revert to previous" hotkey)                 */
 /* ------------------------------------------------------------------ */
-const HISTORY_FILE = PACKAGED ? path.join(DATA_DIR, 'history.json') : path.join(__dirname, 'history.json');
 
 function loadHistory() {
   try {

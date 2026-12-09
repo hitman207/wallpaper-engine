@@ -2,25 +2,35 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import fs from 'node:fs';
+import { createRequire } from 'node:module';
 
+const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const APP_DIR = path.join(__dirname, '..');
+const { resolvePaths } = require(path.join(APP_DIR, 'paths.js'));
 
-test('packaged server anchors writable data to PORTABLE_EXECUTABLE_DIR', async () => {
-  const customDataDir = path.join(__dirname, 'tmp-portable-dir');
-  fs.mkdirSync(customDataDir, { recursive: true });
-  process.env.PORTABLE_EXECUTABLE_DIR = customDataDir;
+test('dev mode keeps the historical app-dir layout', () => {
+  const p = resolvePaths({ env: {}, dirname: APP_DIR });
+  assert.equal(p.PACKAGED, false);
+  assert.equal(p.DATA_DIR, path.join(APP_DIR, '..'));
+  assert.equal(p.SAVE_DIR, path.join(APP_DIR, '..', 'Saved Wallpapers'));
+  assert.equal(p.SETTINGS_FILE, path.join(APP_DIR, 'settings.json'));
+  assert.equal(p.HISTORY_FILE, path.join(APP_DIR, 'history.json'));
+  assert.equal(p.PS_SCRIPT, path.join(APP_DIR, 'set-wallpaper.ps1'));
+  assert.equal(p.HOTKEY_SCRIPT, path.join(APP_DIR, 'hotkey-listener.ps1'));
+});
 
-  // Dynamically import server path logic
-  const PACKAGED = !!process.env.PORTABLE_EXECUTABLE_DIR;
-  const DATA_DIR = PACKAGED ? process.env.PORTABLE_EXECUTABLE_DIR : path.join(__dirname, '..', '..');
-  const SAVE_DIR = path.join(DATA_DIR, 'Saved Wallpapers');
-  const SETTINGS_FILE = PACKAGED ? path.join(DATA_DIR, 'settings.json') : path.join(__dirname, '..', 'settings.json');
-
-  assert.equal(SAVE_DIR, path.join(customDataDir, 'Saved Wallpapers'));
-  assert.equal(SETTINGS_FILE, path.join(customDataDir, 'settings.json'));
-
-  // Cleanup
-  delete process.env.PORTABLE_EXECUTABLE_DIR;
-  fs.rmSync(customDataDir, { recursive: true, force: true });
+test('packaged mode anchors writable data to PORTABLE_EXECUTABLE_DIR', () => {
+  const fakeExeDir = path.join(__dirname, 'tmp-portable-dir');
+  const p = resolvePaths({ env: { PORTABLE_EXECUTABLE_DIR: fakeExeDir }, dirname: APP_DIR });
+  assert.equal(p.PACKAGED, true);
+  assert.equal(p.DATA_DIR, fakeExeDir);
+  assert.equal(p.SAVE_DIR, path.join(fakeExeDir, 'Saved Wallpapers'));
+  assert.equal(p.SETTINGS_FILE, path.join(fakeExeDir, 'settings.json'));
+  assert.equal(p.HISTORY_FILE, path.join(fakeExeDir, 'history.json'));
+  // Generated PowerShell scripts must live in DATA_DIR when packaged: the
+  // detached server outlives Electron and the temp extraction dir may be
+  // cleaned up while it is still running.
+  assert.equal(p.PS_SCRIPT, path.join(fakeExeDir, 'set-wallpaper.ps1'));
+  assert.equal(p.HOTKEY_SCRIPT, path.join(fakeExeDir, 'hotkey-listener.ps1'));
 });

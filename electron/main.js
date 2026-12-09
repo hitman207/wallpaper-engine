@@ -29,9 +29,10 @@ async function ensureServer() {
     if (i === 0) {
       if (app.isPackaged) {
         // Packaged exe: start the bundled server with Electron's own Node
-        // (no system Node required). app/ ships unpacked next to the asar.
+        // (no system Node required). app/ ships as plain files (asar: false).
+        // WPSTUDIO_HIDDEN stops the server also opening its own browser window.
         spawn(process.execPath, [path.join(__dirname, '..', 'app', 'server.js')], {
-          env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', WPSTUDIO_HIDDEN: '1' },
           detached: true, stdio: 'ignore', windowsHide: true,
         }).unref();
       } else {
