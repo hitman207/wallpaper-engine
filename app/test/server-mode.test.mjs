@@ -61,7 +61,7 @@ await test('library mode: startServer() rejects with EADDRINUSE when the port is
     const PORT2 = 4899;
 
     // Blocker occupies the port (stands in for another running instance).
-    const blocker = http.createServer();
+    const blocker = http.createServer((req, res) => res.end('blocker-ok'));
     await new Promise((resolve) => blocker.listen(PORT2, resolve));
 
     // Must reject with EADDRINUSE - not crash the process, not open a window.
@@ -74,8 +74,10 @@ await test('library mode: startServer() rejects with EADDRINUSE when the port is
         }
     );
 
-    // Process is still alive and usable after the rejection.
-    assert.ok(process.pid > 0, 'process should not have crashed');
+    // Process did not crash: the event loop still works and the blocker
+    // (real listener on that port) still answers requests.
+    const ping = await fetch(`http://localhost:${PORT2}/ping`);
+    assert.strictEqual(await ping.text(), 'blocker-ok');
 
     await new Promise((resolve) => blocker.close(resolve));
 });
@@ -130,7 +132,11 @@ await test('POST /api/shutdown in library mode calls onShutdown and the process 
     await new Promise((resolve) => setTimeout(resolve, 500));
 
     assert.strictEqual(shutdownCalled, true, 'onShutdown should have been called');
-    assert.ok(process.pid > 0, 'process should still be alive (not exited)');
+
+    // Process still alive and server still serving after the library-mode
+    // shutdown (the host decides when to actually close/exit).
+    const alive = await fetch(`http://localhost:${port}/api/settings`);
+    assert.strictEqual(alive.status, 200, 'server should still serve after onShutdown in library mode');
 
     await closeServer(server);
 });

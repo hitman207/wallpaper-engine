@@ -1157,10 +1157,14 @@ async function startServer(opts = {}) {
       // Non-exiting onFatal: abort startup rather than continue with a
       // broken SAVE_DIR.
       return null;
-    } else {
+    }
+    if (STANDALONE) {
       console.error(`[fatal] Cannot create data folder "${SAVE_DIR}" (${err.code || err.message}).`);
       process.exit(1);
     }
+    // Library mode: no onFatal - hand the error to the caller as a rejected
+    // promise instead of killing the host (electron) process.
+    throw err;
   }
 
   fs.writeFileSync(PS_SCRIPT, PS_CONTENT);
@@ -1182,7 +1186,8 @@ async function startServer(opts = {}) {
     const onListening = () => {
       console.log(`Wallpaper Studio running at http://localhost:${port}`);
       console.log(`Wallpapers are saved to: ${SAVE_DIR}`);
-      if (!opts.HIDDEN) openWindow(port);
+      // Standalone only: library mode (electron) manages its own windows.
+      if (STANDALONE && !opts.HIDDEN) openWindow(port);
       // Hotkey daemon / tray / slideshow are standalone-only side effects;
       // the electron shell starts its own equivalents.
       if (STANDALONE) applySettingsSideEffects();
