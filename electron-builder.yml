@@ -4,6 +4,10 @@ asar: false
 files:
   - electron/main.js
   - app/**
+  - '!app/settings.json'
+  - '!app/history.json'
+  - '!app/tray.log'
+  - '!app/test/**'
 win:
   target: portable
   icon: app/icon.ico
